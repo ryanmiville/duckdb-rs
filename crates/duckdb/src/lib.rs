@@ -113,6 +113,8 @@ mod column;
 mod config;
 #[cfg(feature = "duckbox")]
 mod duckbox;
+#[cfg(feature = "duckbox")]
+pub use duckbox::{DuckboxLargeNumberRendering, DuckboxOptions};
 mod executed_result;
 mod inner_connection;
 mod params;

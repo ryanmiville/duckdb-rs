@@ -1,6 +1,6 @@
 #![cfg(feature = "duckbox")]
 
-use duckdb::{Connection, Result};
+use duckdb::{Connection, DuckboxLargeNumberRendering, DuckboxOptions, Error, Result};
 
 struct DuckboxOracle {
     name: &'static str,
@@ -52,6 +52,78 @@ fn duckbox_oracle_cases() -> Result<()> {
         }
         assert_eq!(conn.query_duckbox(case.sql)?, case.expected, "{}", case.name);
     }
+
+    Ok(())
+}
+
+#[test]
+fn duckbox_custom_null_display() -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+    let options = DuckboxOptions::default().with_null_display("∅")?;
+
+    assert_eq!(
+        conn.query_duckbox_with_options("SELECT NULL AS missing;", &options)?,
+        "┌─────────┐\n│ missing │\n│  int32  │\n├─────────┤\n│       ∅ │\n└─────────┘\n",
+    );
+
+    Ok(())
+}
+
+#[test]
+fn duckbox_null_display_rejects_embedded_nul() {
+    let err = DuckboxOptions::default()
+        .with_null_display("bad\0null")
+        .expect_err("embedded NUL must fail before FFI");
+
+    assert!(matches!(err, Error::NulError(_)));
+}
+
+#[test]
+fn duckbox_maximum_rows() -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+    let options = DuckboxOptions::default().with_maximum_rows(2);
+
+    assert_eq!(
+        conn.query_duckbox_with_options("SELECT * FROM range(6) AS t(i);", &options)?,
+        "┌───────────┐\n│     i     │\n│   int64   │\n├───────────┤\n│         0 │\n│         · │\n│         · │\n│         · │\n│         5 │\n└───────────┘\n",
+    );
+
+    Ok(())
+}
+
+#[test]
+fn duckbox_maximum_width_truncates() -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+    let options = DuckboxOptions::default().with_maximum_width(80);
+
+    assert_eq!(
+        conn.query_duckbox_with_options("SELECT repeat('duck', 40) AS long_text;", &options)?,
+        "┌──────────────────────────────────────────────────────────────────────────────┐\n│                                  long_text                                   │\n│                                   varchar                                    │\n├──────────────────────────────────────────────────────────────────────────────┤\n│ duckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduck │\n│ duckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduck │\n│ duckduck                                                                     │\n└──────────────────────────────────────────────────────────────────────────────┘\n",
+    );
+
+    Ok(())
+}
+
+#[test]
+fn duckbox_large_number_rendering_modes() -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+
+    let none = DuckboxOptions::default().with_large_number_rendering(DuckboxLargeNumberRendering::None);
+    let footer = DuckboxOptions::default().with_large_number_rendering(DuckboxLargeNumberRendering::Footer);
+    let all = DuckboxOptions::default().with_large_number_rendering(DuckboxLargeNumberRendering::All);
+
+    assert_eq!(
+        conn.query_duckbox_with_options("SELECT 123456789 AS big;", &none)?,
+        "┌───────────┐\n│    big    │\n│   int32   │\n├───────────┤\n│ 123456789 │\n└───────────┘\n",
+    );
+    assert_eq!(
+        conn.query_duckbox_with_options("SELECT 123456789 AS big;", &footer)?,
+        "┌──────────────────┐\n│       big        │\n│      int32       │\n├──────────────────┤\n│    123456789     │\n│ (123.46 million) │\n└──────────────────┘\n",
+    );
+    assert_eq!(
+        conn.query_duckbox_with_options("SELECT 123456789 AS big;", &all)?,
+        "┌────────────────┐\n│      big       │\n│     int32      │\n├────────────────┤\n│ 123.46 million │\n└────────────────┘\n",
+    );
 
     Ok(())
 }
