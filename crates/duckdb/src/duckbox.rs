@@ -3,20 +3,15 @@ use std::{ffi::CString, os::raw::c_char, ptr};
 use crate::{Connection, Error, Result, ffi};
 
 /// How Duckbox should render large numbers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum DuckboxLargeNumberRendering {
     /// Render numbers as returned by DuckDB.
+    #[default]
     None,
     /// Add readable large-number hints in footer rows when DuckDB can do so.
     Footer,
     /// Replace large numbers with readable forms in the rendered table.
     All,
-}
-
-impl Default for DuckboxLargeNumberRendering {
-    fn default() -> Self {
-        Self::None
-    }
 }
 
 impl DuckboxLargeNumberRendering {
