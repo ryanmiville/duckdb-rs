@@ -107,6 +107,8 @@ mod arrow_batch;
 mod cache;
 mod column;
 mod config;
+#[cfg(feature = "duckbox")]
+mod duckbox;
 mod inner_connection;
 mod params;
 
