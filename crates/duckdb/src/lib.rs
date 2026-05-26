@@ -111,6 +111,8 @@ mod cache;
 mod callback;
 mod column;
 mod config;
+#[cfg(feature = "duckbox")]
+mod duckbox;
 mod executed_result;
 mod inner_connection;
 mod params;

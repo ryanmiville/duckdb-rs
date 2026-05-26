@@ -35,6 +35,16 @@ pub const DuckDBSuccess: duckdb_state = duckdb_state_DuckDBSuccess;
 pub use self::error::*;
 mod error;
 
+#[cfg(feature = "duckbox")]
+unsafe extern "C" {
+    pub fn duckdb_rs_duckbox_render(
+        connection: duckdb_connection,
+        query: *const std::ffi::c_char,
+        out: *mut *mut std::ffi::c_char,
+        error_out: *mut *mut std::ffi::c_char,
+    ) -> duckdb_state;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
