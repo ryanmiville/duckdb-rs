@@ -135,6 +135,50 @@ fn duckbox_null_display_rejects_embedded_nul() {
 }
 
 #[test]
+fn duckbox_sql_rejects_embedded_nul() -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+    let err = conn
+        .query_duckbox("SELECT 'bad\0sql';")
+        .expect_err("embedded NUL must fail before FFI");
+
+    assert!(matches!(err, Error::NulError(_)));
+    Ok(())
+}
+
+#[test]
+fn duckbox_invalid_sql_returns_duckdb_failure_message() -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+    let err = conn
+        .query_duckbox("SELECT definitely_missing_column;")
+        .expect_err("invalid SQL must return DuckDB failure");
+
+    match err {
+        Error::DuckDBFailure(_, Some(message)) => {
+            assert!(message.contains("definitely_missing_column"), "{message}");
+        }
+        other => panic!("expected DuckDBFailure with message, got {other:?}"),
+    }
+
+    Ok(())
+}
+
+#[test]
+fn duckbox_repeated_calls_return_independent_strings() -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+
+    let first = conn.query_duckbox("SELECT 'first' AS value;")?;
+    let second = conn.query_duckbox("SELECT 'second' AS value;")?;
+    let third = conn.query_duckbox("SELECT 'first' AS value;")?;
+
+    assert!(first.contains("first"));
+    assert!(second.contains("second"));
+    assert!(!second.contains("first"));
+    assert_eq!(first, third);
+
+    Ok(())
+}
+
+#[test]
 fn duckbox_maximum_rows() -> Result<()> {
     let conn = Connection::open_in_memory()?;
     let options = DuckboxOptions::default().with_maximum_rows(2);

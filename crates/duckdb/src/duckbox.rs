@@ -96,18 +96,19 @@ impl Connection {
             ffi::duckdb_rs_duckbox_render(conn, sql.as_ptr(), &options, &mut out, &mut error)
         };
 
+        let output =
+            unsafe { ffi::DuckDbString::from_nullable_ptr(out) }.map(|output| output.to_string_lossy().into_owned());
         let message =
             unsafe { ffi::DuckDbString::from_nullable_ptr(error) }.map(|error| error.to_string_lossy().into_owned());
         if rc != ffi::DuckDBSuccess {
             return Err(Error::DuckDBFailure(ffi::Error::new(rc), message));
         }
 
-        let out = unsafe { ffi::DuckDbString::from_nullable_ptr(out) }.ok_or_else(|| {
+        output.ok_or_else(|| {
             Error::DuckDBFailure(
                 ffi::Error::new(ffi::DuckDBError),
                 Some("Duckbox renderer returned success without output".to_owned()),
             )
-        })?;
-        Ok(out.to_string_lossy().into_owned())
+        })
     }
 }
