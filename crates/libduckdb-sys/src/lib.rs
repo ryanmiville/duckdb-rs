@@ -21,10 +21,30 @@ pub use self::error::*;
 mod error;
 
 #[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_NONE: u32 = 0;
+#[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_FOOTER: u32 = 1;
+#[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_ALL: u32 = 2;
+
+#[cfg(feature = "duckbox")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct duckdb_rs_duckbox_options {
+    pub has_max_width: u8,
+    pub max_width: u64,
+    pub has_max_rows: u8,
+    pub max_rows: u64,
+    pub null_value: *const std::ffi::c_char,
+    pub large_number_rendering: u32,
+}
+
+#[cfg(feature = "duckbox")]
 unsafe extern "C" {
     pub fn duckdb_rs_duckbox_render(
         connection: duckdb_connection,
         query: *const std::ffi::c_char,
+        options: *const duckdb_rs_duckbox_options,
         out: *mut *mut std::ffi::c_char,
         error_out: *mut *mut std::ffi::c_char,
     ) -> duckdb_state;
