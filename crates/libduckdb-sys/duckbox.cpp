@@ -51,7 +51,7 @@ bool checked_idx_t(uint64_t input, duckdb::idx_t &output) {
 duckdb_state apply_options(const duckdb_rs_duckbox_options *options, duckdb::BoxRendererConfig &config,
                            char **error_out) {
 	config.max_width = static_cast<duckdb::idx_t>(-1);
-	config.max_rows = static_cast<duckdb::idx_t>(-1);
+	// Keep DuckDB's default row budget so oversized cells truncate like native Duckbox.
 	config.limit = 0;
 	config.large_number_rendering = duckdb::LargeNumberRendering::NONE;
 

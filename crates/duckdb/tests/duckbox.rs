@@ -2,42 +2,96 @@
 
 use duckdb::{Connection, DuckboxLargeNumberRendering, DuckboxOptions, Error, Result};
 
+#[derive(Clone, Copy, Debug, Default)]
+struct OracleOptions {
+    maximum_width: Option<u64>,
+}
+
+impl OracleOptions {
+    fn duckbox_options(self) -> DuckboxOptions {
+        let mut options = DuckboxOptions::default();
+        if let Some(width) = self.maximum_width {
+            options = options.with_maximum_width(width);
+        }
+        options
+    }
+}
+
 struct DuckboxOracle {
     name: &'static str,
     sql: &'static str,
+    options: OracleOptions,
     expected: &'static str,
-    enabled: bool,
-    future_issue: &'static str,
 }
 
 const ORACLE_CASES: &[DuckboxOracle] = &[
     DuckboxOracle {
         name: "basic scalar and text",
         sql: "SELECT 42 AS answer, 'quack' AS sound;",
+        options: OracleOptions { maximum_width: None },
         expected: "┌────────┬─────────┐\n│ answer │  sound  │\n│ int32  │ varchar │\n├────────┼─────────┤\n│     42 │ quack   │\n└────────┴─────────┘\n",
-        enabled: true,
-        future_issue: "current slice",
     },
     DuckboxOracle {
-        name: "large value truncation",
-        sql: "SELECT repeat('duck', 40) AS long_text;",
-        expected: "",
-        enabled: false,
-        future_issue: "future duckbox large value rendering slice",
+        name: "default NULL rendering",
+        sql: "SELECT NULL AS missing;",
+        options: OracleOptions { maximum_width: None },
+        expected: "┌─────────┐\n│ missing │\n│  int32  │\n├─────────┤\n│    NULL │\n└─────────┘\n",
     },
     DuckboxOracle {
-        name: "readable large number footer",
-        sql: "SELECT 1000000000000 AS big;",
-        expected: "",
-        enabled: false,
-        future_issue: "future duckbox readable number rendering slice",
+        name: "empty result rendering",
+        sql: "SELECT 42 AS answer, 'quack' AS sound WHERE false;",
+        options: OracleOptions { maximum_width: None },
+        expected: "┌────────┬─────────┐\n│ answer │  sound  │\n│ int32  │ varchar │\n└────────┴─────────┘\n       0 rows     \n",
     },
     DuckboxOracle {
-        name: "wide all-types regression shape",
-        sql: "SELECT 1::TINYINT AS tiny, NULL AS missing, DATE '1992-09-20' AS day;",
-        expected: "",
-        enabled: false,
-        future_issue: "future duckbox rendering mode regression slice",
+        name: "newline escaping",
+        sql: "SELECT 'hello\nworld' AS text;",
+        options: OracleOptions { maximum_width: None },
+        expected: "┌──────────────┐\n│     text     │\n│   varchar    │\n├──────────────┤\n│ hello\\nworld │\n└──────────────┘\n",
+    },
+    DuckboxOracle {
+        name: "numeric right alignment and string left alignment",
+        sql: "SELECT 1 AS n, 'duck' AS s UNION ALL SELECT 12345, 'goose';",
+        options: OracleOptions { maximum_width: None },
+        expected: "┌───────┬─────────┐\n│   n   │    s    │\n│ int32 │ varchar │\n├───────┼─────────┤\n│     1 │ duck    │\n│ 12345 │ goose   │\n└───────┴─────────┘\n",
+    },
+    DuckboxOracle {
+        name: "long value truncation",
+        sql: "SELECT repeat('abcdefghijklmnopqrstuvwxyz', 10000) AS long_text;",
+        options: OracleOptions {
+            maximum_width: Some(80),
+        },
+        expected: concat!(
+            "┌──────────────────────────────────────────────────────────────────────────────┐\n",
+            "│                                  long_text                                   │\n",
+            "│                                   varchar                                    │\n",
+            "├──────────────────────────────────────────────────────────────────────────────┤\n",
+            "│ abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx │\n",
+            "│ yzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv │\n",
+            "│ wxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrst │\n",
+            "│ uvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr │\n",
+            "│ stuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnop │\n",
+            "│ qrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmn │\n",
+            "│ opqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl │\n",
+            "│ mnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghij │\n",
+            "│ klmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefgh │\n",
+            "│ ijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdef │\n",
+            "│ ghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd │\n",
+            "│ efghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzab │\n",
+            "│ cdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz │\n",
+            "│ abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx │\n",
+            "│ yzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv │\n",
+            "│ wxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrs… │\n",
+            "└──────────────────────────────────────────────────────────────────────────────┘\n",
+        ),
+    },
+    DuckboxOracle {
+        name: "unicode grapheme smoke",
+        sql: "SELECT '🇺🇸 flag' AS emoji, 'é' AS accent;",
+        options: OracleOptions {
+            maximum_width: Some(80),
+        },
+        expected: "┌─────────┬─────────┐\n│  emoji  │ accent  │\n│ varchar │ varchar │\n├─────────┼─────────┤\n│ 🇺🇸 flag  │ é       │\n└─────────┴─────────┘\n",
     },
 ];
 
@@ -46,11 +100,13 @@ fn duckbox_oracle_cases() -> Result<()> {
     let conn = Connection::open_in_memory()?;
 
     for case in ORACLE_CASES {
-        if !case.enabled {
-            eprintln!("skipping {} until {}", case.name, case.future_issue);
-            continue;
-        }
-        assert_eq!(conn.query_duckbox(case.sql)?, case.expected, "{}", case.name);
+        let options = case.options.duckbox_options();
+        assert_eq!(
+            conn.query_duckbox_with_options(case.sql, &options)?,
+            case.expected,
+            "{}",
+            case.name
+        );
     }
 
     Ok(())
