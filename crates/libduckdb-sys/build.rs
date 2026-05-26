@@ -26,6 +26,12 @@ fn is_compiler(compiler_name: &str) -> bool {
 }
 
 fn main() {
+    if cfg!(all(feature = "duckbox", feature = "bundled-cmake")) {
+        panic!(
+            "unsupported feature combination: `duckbox` requires the bundled cc build backend and cannot be used with `bundled-cmake`"
+        );
+    }
+
     let out_dir = env::var("OUT_DIR").unwrap();
     let out_path = Path::new(&out_dir).join("bindgen.rs");
     #[cfg(feature = "bundled")]

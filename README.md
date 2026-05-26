@@ -160,6 +160,7 @@ These extensions are only available through the CMake build backend and imply `b
 ### Build configuration
 
 - `bundled` - Uses a bundled version of DuckDB's source code and compiles it during build. This is the simplest way to get started and avoids needing DuckDB system libraries.
+- `duckbox` - Enables DuckDB's native Duckbox table renderer. MVP support is bundled-source only, uses the plain `cc` bundled backend, and implies `bundled`. It is unsupported with system/preinstalled DuckDB and unsupported with `bundled-cmake`.
 - `bundled-cmake` - _Experimental_. Builds DuckDB via its upstream CMake build system instead of `cc`. Requires a duckdb-rs checkout (not available from crates.io). See [step 2](#notes-on-building-duckdb-and-libduckdb-sys) below for details.
 - `buildtime_bindgen` - Use bindgen at build time to generate fresh bindings instead of using pre-generated ones.
 - `loadable-extension` - _Experimental_ support for creating loadable DuckDB extensions. Includes procedural macros for extension development. Only enable this when building an extension, never for a client application - see [Database client or extension?](#database-client-or-extension)
@@ -225,6 +226,24 @@ You can adjust this behavior in a number of ways:
    ```toml
    [dependencies]
    duckdb = { version = "~1.10505.0", features = ["bundled"] }
+   ```
+
+   Duckbox renderer support uses this same plain bundled source build:
+
+   ```shell
+   cargo test -p duckdb --features duckbox --test duckbox
+   ```
+
+   System or preinstalled DuckDB cannot support `duckbox` in this MVP because DuckDB's public C header does not expose the native Duckbox renderer. The Rust bridge is a fork-local C++ shim that includes DuckDB internal renderer headers from the bundled source tree; it does not edit generated bindings and does not rely on public C API changes.
+
+   The MVP exposes query-string rendering only. Prepared and parameterized Duckbox rendering is intentionally deferred so it can reuse existing statement binding behavior and the result-centered renderer seam; it remains required for project success, not an optional long-term omission.
+
+   The Duckbox oracle command above should be green after the MVP slices. It covers the supported feature set: render path, representative DuckDB shell output parity, render options, FFI error handling, and ownership hardening.
+
+   `duckbox` with `bundled-cmake` is unsupported and fails fast:
+
+   ```shell
+   cargo check -p duckdb --features "duckbox bundled-cmake"
    ```
 
 2. If you use the `bundled-cmake` feature, `libduckdb-sys` will build DuckDB from the local checkout in `crates/libduckdb-sys/duckdb-sources` using upstream CMake. This keeps plain `bundled` unchanged while allowing CMake-only extensions such as `icu`.
