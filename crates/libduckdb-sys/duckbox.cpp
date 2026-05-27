@@ -2,6 +2,7 @@
 #include "duckdb.hpp"
 #include "duckdb/common/box_renderer.hpp"
 #include "duckdb/main/capi/capi_internal.hpp"
+#include "duckdb/main/materialized_query_result.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -20,6 +21,8 @@ constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_AUTO = 0;
 constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_NONE = 1;
 constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_FOOTER = 2;
 constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_ALL = 3;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_COLOR_NEVER = 0;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_COLOR_ALWAYS = 1;
 
 struct duckdb_rs_duckbox_options {
 	uint32_t max_width_kind;
@@ -33,6 +36,7 @@ struct duckdb_rs_duckbox_options {
 	uint8_t decimal_separator;
 	uint8_t thousand_separator;
 	uint32_t large_number_rendering;
+	uint32_t color_mode;
 };
 
 char *duckbox_dup(const std::string &input) {
@@ -76,6 +80,46 @@ duckdb_state apply_limit(uint32_t kind, uint64_t value, duckdb::idx_t &output, c
 		return set_error(error_out, std::string("invalid Duckbox ") + name + " mode");
 	}
 }
+
+class AnsiDuckBoxRenderer : public duckdb::BaseResultRenderer {
+public:
+	void RenderLayout(const duckdb::string &text) override {
+		RenderGray(text);
+	}
+	void RenderColumnName(const duckdb::string &text) override {
+		result += text;
+	}
+	void RenderType(const duckdb::string &text) override {
+		RenderGray(text);
+	}
+	void RenderValue(const duckdb::string &text, const duckdb::LogicalType &type) override {
+		result += text;
+	}
+	void RenderNull(const duckdb::string &text, const duckdb::LogicalType &type) override {
+		RenderGray(text);
+	}
+	void RenderStringLiteral(const duckdb::string &text, const duckdb::LogicalType &type) override {
+		result += "\033[33m";
+		result += text;
+		result += "\033[00m";
+	}
+	void RenderFooter(const duckdb::string &text) override {
+		RenderGray(text);
+	}
+
+	const duckdb::string &str() const {
+		return result;
+	}
+
+private:
+	void RenderGray(const duckdb::string &text) {
+		result += "\033[90m";
+		result += text;
+		result += "\033[00m";
+	}
+
+	duckdb::string result;
+};
 
 duckdb_state apply_options(const duckdb_rs_duckbox_options *options, duckdb::BoxRendererConfig &config,
                            char **error_out) {
@@ -133,6 +177,13 @@ duckdb_state apply_options(const duckdb_rs_duckbox_options *options, duckdb::Box
 	default:
 		return set_error(error_out, "invalid Duckbox large-number rendering mode");
 	}
+	switch (options->color_mode) {
+	case DUCKDB_RS_DUCKBOX_COLOR_NEVER:
+	case DUCKDB_RS_DUCKBOX_COLOR_ALWAYS:
+		break;
+	default:
+		return set_error(error_out, "invalid Duckbox color mode");
+	}
 	return DuckDBSuccess;
 }
 
@@ -148,7 +199,19 @@ duckdb_state render_query_result(duckdb::Connection &conn, duckdb::QueryResult &
 		return option_state;
 	}
 
-	auto rendered = result.ToBox(*conn.context, config);
+	duckdb::string rendered;
+	if (options && options->color_mode == DUCKDB_RS_DUCKBOX_COLOR_ALWAYS) {
+		if (result.type != duckdb::QueryResultType::MATERIALIZED_RESULT) {
+			return set_error(error_out, "Duckbox ANSI rendering requires a materialized result");
+		}
+		auto &materialized = result.Cast<duckdb::MaterializedQueryResult>();
+		duckdb::BoxRenderer renderer(config);
+		AnsiDuckBoxRenderer ansi;
+		renderer.Render(*conn.context, result.names, materialized.Collection(), ansi);
+		rendered = ansi.str();
+	} else {
+		rendered = result.ToBox(*conn.context, config);
+	}
 	*out = duckbox_dup(rendered);
 	if (!*out) {
 		return set_error(error_out, "failed to allocate Duckbox output");

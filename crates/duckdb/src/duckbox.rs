@@ -138,6 +138,25 @@ impl DuckboxLargeNumberRendering {
     }
 }
 
+/// Whether Duckbox output should include ANSI color escapes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DuckboxColorMode {
+    /// Render plain text without ANSI escapes.
+    #[default]
+    Never,
+    /// Always render ANSI escapes matching DuckDB CLI default result highlighting.
+    Always,
+}
+
+impl DuckboxColorMode {
+    fn to_ffi(self) -> u32 {
+        match self {
+            Self::Never => ffi::DUCKDB_RS_DUCKBOX_COLOR_NEVER,
+            Self::Always => ffi::DUCKDB_RS_DUCKBOX_COLOR_ALWAYS,
+        }
+    }
+}
+
 /// Options for DuckDB's native Duckbox renderer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DuckboxOptions {
@@ -149,6 +168,7 @@ pub struct DuckboxOptions {
     decimal_separator: DuckboxSeparator,
     thousand_separator: DuckboxSeparator,
     large_number_rendering: DuckboxLargeNumberRendering,
+    color_mode: DuckboxColorMode,
 }
 
 impl Default for DuckboxOptions {
@@ -162,6 +182,7 @@ impl Default for DuckboxOptions {
             decimal_separator: DuckboxSeparator::None,
             thousand_separator: DuckboxSeparator::None,
             large_number_rendering: DuckboxLargeNumberRendering::Auto,
+            color_mode: DuckboxColorMode::Never,
         }
     }
 }
@@ -231,6 +252,12 @@ impl DuckboxOptions {
         self
     }
 
+    /// Set ANSI color rendering mode.
+    pub fn with_color_mode(mut self, mode: DuckboxColorMode) -> Self {
+        self.color_mode = mode;
+        self
+    }
+
     fn to_ffi(&self) -> Result<ffi::duckdb_rs_duckbox_options> {
         let (max_width_kind, max_width) = self.maximum_width.to_ffi();
         let (max_rows_kind, max_rows) = self.maximum_rows.to_ffi();
@@ -250,6 +277,7 @@ impl DuckboxOptions {
             decimal_separator: self.decimal_separator.byte()?,
             thousand_separator: self.thousand_separator.byte()?,
             large_number_rendering: self.large_number_rendering.to_ffi(),
+            color_mode: self.color_mode.to_ffi(),
         })
     }
 }

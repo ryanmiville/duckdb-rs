@@ -6,9 +6,11 @@
 // cat example.sql | cargo run --example repl --features duckbox
 
 #[cfg(feature = "duckbox")]
-use duckdb::{Connection, Result as DuckResult};
+use duckdb::{Connection, DuckboxColorMode, DuckboxOptions, Result as DuckResult};
 #[cfg(feature = "duckbox")]
 use rustyline::{Config, Editor, error::ReadlineError, history::DefaultHistory};
+#[cfg(feature = "duckbox")]
+use std::io::IsTerminal;
 
 #[cfg(feature = "duckbox")]
 const HISTORY_FILE: &str = ".duckdb_rs_history";
@@ -17,6 +19,7 @@ const HISTORY_FILE: &str = ".duckdb_rs_history";
 struct SqlRepl {
     conn: Connection,
     editor: Editor<(), DefaultHistory>,
+    duckbox_options: DuckboxOptions,
     debug: bool,
 }
 
@@ -30,9 +33,17 @@ impl SqlRepl {
             let _ = editor.load_history(HISTORY_FILE); // History might not exist yet
             editor
         };
+        let color_mode = if std::io::stdout().is_terminal() {
+            DuckboxColorMode::Always
+        } else {
+            DuckboxColorMode::Never
+        };
+        let duckbox_options = DuckboxOptions::default().with_color_mode(color_mode);
+
         Ok(SqlRepl {
             conn,
             editor,
+            duckbox_options,
             debug: false,
         })
     }
@@ -143,7 +154,7 @@ impl SqlRepl {
         // NOTE: When executing multi-statement queries (e.g., "SELECT 1; SELECT 2;"),
         // only the result from the final statement will be displayed. This differs from
         // the DuckDB CLI which shows results from all statements.
-        let rendered = self.conn.query_duckbox(sql, [])?;
+        let rendered = self.conn.query_duckbox_with_options(sql, [], &self.duckbox_options)?;
         print!("{rendered}");
 
         if self.debug {
