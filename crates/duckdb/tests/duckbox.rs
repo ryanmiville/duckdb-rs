@@ -1,8 +1,8 @@
 #![cfg(feature = "duckbox")]
 
 use duckdb::{
-    Connection, DuckboxLargeNumberRendering, DuckboxOptions, DuckboxRenderMode, DuckboxRowLimit, DuckboxSeparator,
-    Error, Result, named_params,
+    Connection, DuckboxColorMode, DuckboxLargeNumberRendering, DuckboxOptions, DuckboxRenderMode, DuckboxRowLimit,
+    DuckboxSeparator, Error, Result, named_params,
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -132,6 +132,52 @@ fn duckbox_oracle_cases() -> Result<()> {
         );
     }
 
+    Ok(())
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut stripped = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for code in chars.by_ref() {
+                if code == 'm' {
+                    break;
+                }
+            }
+        } else {
+            stripped.push(ch);
+        }
+    }
+    stripped
+}
+
+#[test]
+fn duckbox_default_color_mode_is_plain() -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+    let rendered = conn.query_duckbox("SELECT NULL AS missing;", [])?;
+
+    assert!(!rendered.contains("\x1b["), "{rendered:?}");
+    Ok(())
+}
+
+#[test]
+fn duckbox_color_mode_always_emits_cli_default_ansi() -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+    let options = DuckboxOptions::default().with_color_mode(DuckboxColorMode::Always);
+
+    let colored =
+        conn.query_duckbox_with_options("SELECT 42 AS answer, NULL AS missing, 'duck' AS word;", [], &options)?;
+    let plain = conn.query_duckbox("SELECT 42 AS answer, NULL AS missing, 'duck' AS word;", [])?;
+
+    assert!(colored.contains("\x1b[90m┌"), "{colored:?}");
+    assert!(colored.contains("\x1b[90mint32\x1b[00m"), "{colored:?}");
+    assert!(colored.contains("\x1b[90mNULL\x1b[00m"), "{colored:?}");
+    assert!(colored.contains("answer"), "{colored:?}");
+    assert!(!colored.contains("\x1b[90manswer"), "{colored:?}");
+    assert!(colored.contains("duck"), "{colored:?}");
+    assert_eq!(strip_ansi(&colored), plain);
     Ok(())
 }
 

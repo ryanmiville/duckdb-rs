@@ -38,6 +38,10 @@ pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_NONE: u32 = 1;
 pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_FOOTER: u32 = 2;
 #[cfg(feature = "duckbox")]
 pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_ALL: u32 = 3;
+#[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_COLOR_NEVER: u32 = 0;
+#[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_COLOR_ALWAYS: u32 = 1;
 
 #[cfg(feature = "duckbox")]
 #[repr(C)]
@@ -54,6 +58,7 @@ pub struct duckdb_rs_duckbox_options {
     pub decimal_separator: u8,
     pub thousand_separator: u8,
     pub large_number_rendering: u32,
+    pub color_mode: u32,
 }
 
 #[cfg(feature = "duckbox")]

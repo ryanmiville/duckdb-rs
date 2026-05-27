@@ -116,8 +116,8 @@ mod config;
 mod duckbox;
 #[cfg(feature = "duckbox")]
 pub use duckbox::{
-    DuckboxLargeNumberRendering, DuckboxMaximumWidth, DuckboxOptions, DuckboxRenderMode, DuckboxRowLimit,
-    DuckboxSeparator,
+    DuckboxColorMode, DuckboxLargeNumberRendering, DuckboxMaximumWidth, DuckboxOptions, DuckboxRenderMode,
+    DuckboxRowLimit, DuckboxSeparator,
 };
 mod inner_connection;
 mod params;
