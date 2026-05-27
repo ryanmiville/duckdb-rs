@@ -55,6 +55,11 @@
 //! ```
 #![warn(missing_docs)]
 
+#[cfg(all(feature = "duckbox", feature = "bundled-cmake"))]
+compile_error!(
+    "unsupported feature combination: `duckbox` requires the bundled cc build backend and cannot be used with `bundled-cmake`"
+);
+
 pub use libduckdb_sys as ffi;
 
 use std::{
@@ -111,6 +116,13 @@ mod cache;
 mod callback;
 mod column;
 mod config;
+#[cfg(feature = "duckbox")]
+mod duckbox;
+#[cfg(feature = "duckbox")]
+pub use duckbox::{
+    DuckboxColorMode, DuckboxLargeNumberRendering, DuckboxMaximumWidth, DuckboxOptions, DuckboxRenderMode,
+    DuckboxRowLimit, DuckboxSeparator,
+};
 mod executed_result;
 mod inner_connection;
 mod params;

@@ -107,6 +107,11 @@ pub fn main(out_dir: &str, out_path: &Path) {
         cfg.file(f);
     }
 
+    if cfg!(feature = "duckbox") {
+        println!("cargo:rerun-if-changed=duckbox.cpp");
+        cfg.file("duckbox.cpp");
+    }
+
     cfg.cpp(true)
         .flag_if_supported("-std=c++11")
         .flag_if_supported("/utf-8")
