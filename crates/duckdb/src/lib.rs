@@ -119,7 +119,10 @@ mod config;
 #[cfg(feature = "duckbox")]
 mod duckbox;
 #[cfg(feature = "duckbox")]
-pub use duckbox::{DuckboxLargeNumberRendering, DuckboxOptions};
+pub use duckbox::{
+    DuckboxLargeNumberRendering, DuckboxMaximumWidth, DuckboxOptions, DuckboxRenderMode, DuckboxRowLimit,
+    DuckboxSeparator,
+};
 mod executed_result;
 mod inner_connection;
 mod params;

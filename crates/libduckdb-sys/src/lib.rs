@@ -36,21 +36,38 @@ pub use self::error::*;
 mod error;
 
 #[cfg(feature = "duckbox")]
-pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_NONE: u32 = 0;
+pub const DUCKDB_RS_DUCKBOX_LIMIT_AUTO: u32 = 0;
 #[cfg(feature = "duckbox")]
-pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_FOOTER: u32 = 1;
+pub const DUCKDB_RS_DUCKBOX_LIMIT_VALUE: u32 = 1;
 #[cfg(feature = "duckbox")]
-pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_ALL: u32 = 2;
+pub const DUCKDB_RS_DUCKBOX_LIMIT_UNLIMITED: u32 = 2;
+#[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_RENDER_MODE_ROWS: u32 = 0;
+#[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_RENDER_MODE_COLUMNS: u32 = 1;
+#[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_AUTO: u32 = 0;
+#[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_NONE: u32 = 1;
+#[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_FOOTER: u32 = 2;
+#[cfg(feature = "duckbox")]
+pub const DUCKDB_RS_DUCKBOX_LARGE_NUMBER_ALL: u32 = 3;
 
 #[cfg(feature = "duckbox")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct duckdb_rs_duckbox_options {
-    pub has_max_width: u8,
+    pub max_width_kind: u32,
     pub max_width: u64,
-    pub has_max_rows: u8,
+    pub max_rows_kind: u32,
     pub max_rows: u64,
+    pub max_analyze_rows_kind: u32,
+    pub max_analyze_rows: u64,
     pub null_value: *const std::ffi::c_char,
+    pub render_mode: u32,
+    pub decimal_separator: u8,
+    pub thousand_separator: u8,
     pub large_number_rendering: u32,
 }
 
@@ -59,6 +76,14 @@ unsafe extern "C" {
     pub fn duckdb_rs_duckbox_render(
         connection: duckdb_connection,
         query: *const std::ffi::c_char,
+        options: *const duckdb_rs_duckbox_options,
+        out: *mut *mut std::ffi::c_char,
+        error_out: *mut *mut std::ffi::c_char,
+    ) -> duckdb_state;
+
+    pub fn duckdb_rs_duckbox_render_result(
+        connection: duckdb_connection,
+        result: *mut duckdb_result,
         options: *const duckdb_rs_duckbox_options,
         out: *mut *mut std::ffi::c_char,
         error_out: *mut *mut std::ffi::c_char,

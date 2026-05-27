@@ -1,6 +1,7 @@
 #include "duckdb.h"
 #include "duckdb.hpp"
 #include "duckdb/common/box_renderer.hpp"
+#include "duckdb/main/capi/capi_internal.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -10,16 +11,27 @@
 
 namespace {
 
-constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_NONE = 0;
-constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_FOOTER = 1;
-constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_ALL = 2;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_LIMIT_AUTO = 0;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_LIMIT_VALUE = 1;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_LIMIT_UNLIMITED = 2;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_RENDER_MODE_ROWS = 0;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_RENDER_MODE_COLUMNS = 1;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_AUTO = 0;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_NONE = 1;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_FOOTER = 2;
+constexpr uint32_t DUCKDB_RS_DUCKBOX_LARGE_NUMBER_ALL = 3;
 
 struct duckdb_rs_duckbox_options {
-	uint8_t has_max_width;
+	uint32_t max_width_kind;
 	uint64_t max_width;
-	uint8_t has_max_rows;
+	uint32_t max_rows_kind;
 	uint64_t max_rows;
+	uint32_t max_analyze_rows_kind;
+	uint64_t max_analyze_rows;
 	const char *null_value;
+	uint32_t render_mode;
+	uint8_t decimal_separator;
+	uint8_t thousand_separator;
 	uint32_t large_number_rendering;
 };
 
@@ -48,26 +60,67 @@ bool checked_idx_t(uint64_t input, duckdb::idx_t &output) {
 	return true;
 }
 
+duckdb_state apply_limit(uint32_t kind, uint64_t value, duckdb::idx_t &output, const char *name, char **error_out) {
+	switch (kind) {
+	case DUCKDB_RS_DUCKBOX_LIMIT_AUTO:
+		return DuckDBSuccess;
+	case DUCKDB_RS_DUCKBOX_LIMIT_VALUE:
+		if (!checked_idx_t(value, output)) {
+			return set_error(error_out, std::string("Duckbox ") + name + " is too large");
+		}
+		return DuckDBSuccess;
+	case DUCKDB_RS_DUCKBOX_LIMIT_UNLIMITED:
+		output = std::numeric_limits<duckdb::idx_t>::max();
+		return DuckDBSuccess;
+	default:
+		return set_error(error_out, std::string("invalid Duckbox ") + name + " mode");
+	}
+}
+
 duckdb_state apply_options(const duckdb_rs_duckbox_options *options, duckdb::BoxRendererConfig &config,
                            char **error_out) {
-	config.max_width = static_cast<duckdb::idx_t>(-1);
+	// Match DuckDB CLI behavior: 0 means terminal width, or 120 when stdout is not a terminal.
+	config.max_width = 0;
+	// DuckDB shell duckbox default.
+	config.max_rows = 40;
 	// Keep DuckDB's default row budget so oversized cells truncate like native Duckbox.
 	config.limit = 0;
+	// Shell DEFAULT resolves to NONE when rendering to non-console/library output.
 	config.large_number_rendering = duckdb::LargeNumberRendering::NONE;
 
 	if (!options) {
 		return DuckDBSuccess;
 	}
-	if (options->has_max_width != 0 && !checked_idx_t(options->max_width, config.max_width)) {
-		return set_error(error_out, "Duckbox maximum width is too large");
+	auto option_state = apply_limit(options->max_width_kind, options->max_width, config.max_width, "maximum width", error_out);
+	if (option_state != DuckDBSuccess) {
+		return option_state;
 	}
-	if (options->has_max_rows != 0 && !checked_idx_t(options->max_rows, config.max_rows)) {
-		return set_error(error_out, "Duckbox maximum rows is too large");
+	option_state = apply_limit(options->max_rows_kind, options->max_rows, config.max_rows, "maximum rows", error_out);
+	if (option_state != DuckDBSuccess) {
+		return option_state;
+	}
+	option_state = apply_limit(options->max_analyze_rows_kind, options->max_analyze_rows, config.max_analyze_rows,
+	                           "maximum analyze rows", error_out);
+	if (option_state != DuckDBSuccess) {
+		return option_state;
 	}
 	if (options->null_value) {
 		config.null_value = options->null_value;
 	}
+	switch (options->render_mode) {
+	case DUCKDB_RS_DUCKBOX_RENDER_MODE_ROWS:
+		config.render_mode = duckdb::RenderMode::ROWS;
+		break;
+	case DUCKDB_RS_DUCKBOX_RENDER_MODE_COLUMNS:
+		config.render_mode = duckdb::RenderMode::COLUMNS;
+		break;
+	default:
+		return set_error(error_out, "invalid Duckbox render mode");
+	}
+	config.decimal_separator = static_cast<char>(options->decimal_separator);
+	config.thousand_separator = static_cast<char>(options->thousand_separator);
 	switch (options->large_number_rendering) {
+	case DUCKDB_RS_DUCKBOX_LARGE_NUMBER_AUTO:
 	case DUCKDB_RS_DUCKBOX_LARGE_NUMBER_NONE:
 		config.large_number_rendering = duckdb::LargeNumberRendering::NONE;
 		break;
@@ -79,6 +132,26 @@ duckdb_state apply_options(const duckdb_rs_duckbox_options *options, duckdb::Box
 		break;
 	default:
 		return set_error(error_out, "invalid Duckbox large-number rendering mode");
+	}
+	return DuckDBSuccess;
+}
+
+duckdb_state render_query_result(duckdb::Connection &conn, duckdb::QueryResult &result,
+                                 const duckdb_rs_duckbox_options *options, char **out, char **error_out) {
+	if (result.HasError()) {
+		return set_error(error_out, result.GetError());
+	}
+
+	duckdb::BoxRendererConfig config;
+	auto option_state = apply_options(options, config, error_out);
+	if (option_state != DuckDBSuccess) {
+		return option_state;
+	}
+
+	auto rendered = result.ToBox(*conn.context, config);
+	*out = duckbox_dup(rendered);
+	if (!*out) {
+		return set_error(error_out, "failed to allocate Duckbox output");
 	}
 	return DuckDBSuccess;
 }
@@ -110,22 +183,40 @@ extern "C" duckdb_state duckdb_rs_duckbox_render(duckdb_connection connection, c
 		if (!result) {
 			return set_error(error_out, "DuckDB returned no query result");
 		}
-		if (result->HasError()) {
-			return set_error(error_out, result->GetError());
-		}
+		return render_query_result(*conn, *result, options, out, error_out);
+	} catch (const std::exception &ex) {
+		return set_error(error_out, ex.what());
+	} catch (...) {
+		return set_error(error_out, "unknown Duckbox rendering error");
+	}
+}
 
-		duckdb::BoxRendererConfig config;
-		auto option_state = apply_options(options, config, error_out);
-		if (option_state != DuckDBSuccess) {
-			return option_state;
-		}
+extern "C" duckdb_state duckdb_rs_duckbox_render_result(duckdb_connection connection, duckdb_result *result,
+                                                        const duckdb_rs_duckbox_options *options, char **out,
+                                                        char **error_out) {
+	if (out) {
+		*out = nullptr;
+	}
+	if (error_out) {
+		*error_out = nullptr;
+	}
+	if (!connection) {
+		return set_error(error_out, "duckdb_rs_duckbox_render_result requires a non-null connection");
+	}
+	if (!result) {
+		return set_error(error_out, "duckdb_rs_duckbox_render_result requires a non-null result");
+	}
+	if (!out) {
+		return set_error(error_out, "duckdb_rs_duckbox_render_result requires a non-null output pointer");
+	}
+	if (!result->internal_data) {
+		return set_error(error_out, "duckdb_rs_duckbox_render_result requires an initialized result");
+	}
 
-		auto rendered = result->ToBox(*conn->context, config);
-		*out = duckbox_dup(rendered);
-		if (!*out) {
-			return set_error(error_out, "failed to allocate Duckbox output");
-		}
-		return DuckDBSuccess;
+	try {
+		auto conn = reinterpret_cast<duckdb::Connection *>(connection);
+		auto &result_data = *(reinterpret_cast<duckdb::DuckDBResultData *>(result->internal_data));
+		return render_query_result(*conn, *result_data.result, options, out, error_out);
 	} catch (const std::exception &ex) {
 		return set_error(error_out, ex.what());
 	} catch (...) {
