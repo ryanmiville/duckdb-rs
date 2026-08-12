@@ -1,7 +1,6 @@
 #include "duckdb.h"
 #include "duckdb.hpp"
 #include "duckdb/common/box_renderer.hpp"
-#include "duckdb/main/capi/capi_internal.hpp"
 #include "duckdb/main/materialized_query_result.hpp"
 
 #include <cstdint>
@@ -247,39 +246,6 @@ extern "C" duckdb_state duckdb_rs_duckbox_render(duckdb_connection connection, c
 			return set_error(error_out, "DuckDB returned no query result");
 		}
 		return render_query_result(*conn, *result, options, out, error_out);
-	} catch (const std::exception &ex) {
-		return set_error(error_out, ex.what());
-	} catch (...) {
-		return set_error(error_out, "unknown Duckbox rendering error");
-	}
-}
-
-extern "C" duckdb_state duckdb_rs_duckbox_render_result(duckdb_connection connection, duckdb_result *result,
-                                                        const duckdb_rs_duckbox_options *options, char **out,
-                                                        char **error_out) {
-	if (out) {
-		*out = nullptr;
-	}
-	if (error_out) {
-		*error_out = nullptr;
-	}
-	if (!connection) {
-		return set_error(error_out, "duckdb_rs_duckbox_render_result requires a non-null connection");
-	}
-	if (!result) {
-		return set_error(error_out, "duckdb_rs_duckbox_render_result requires a non-null result");
-	}
-	if (!out) {
-		return set_error(error_out, "duckdb_rs_duckbox_render_result requires a non-null output pointer");
-	}
-	if (!result->internal_data) {
-		return set_error(error_out, "duckdb_rs_duckbox_render_result requires an initialized result");
-	}
-
-	try {
-		auto conn = reinterpret_cast<duckdb::Connection *>(connection);
-		auto &result_data = *(reinterpret_cast<duckdb::DuckDBResultData *>(result->internal_data));
-		return render_query_result(*conn, *result_data.result, options, out, error_out);
 	} catch (const std::exception &ex) {
 		return set_error(error_out, ex.what());
 	} catch (...) {

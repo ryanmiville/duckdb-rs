@@ -154,7 +154,7 @@ impl SqlRepl {
         // NOTE: When executing multi-statement queries (e.g., "SELECT 1; SELECT 2;"),
         // only the result from the final statement will be displayed. This differs from
         // the DuckDB CLI which shows results from all statements.
-        let rendered = self.conn.query_duckbox_with_options(sql, [], &self.duckbox_options)?;
+        let rendered = self.conn.query_duckbox_with_options(sql, &self.duckbox_options)?;
         print!("{rendered}");
 
         if self.debug {

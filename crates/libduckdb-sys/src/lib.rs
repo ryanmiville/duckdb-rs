@@ -85,14 +85,6 @@ unsafe extern "C" {
         out: *mut *mut std::ffi::c_char,
         error_out: *mut *mut std::ffi::c_char,
     ) -> duckdb_state;
-
-    pub fn duckdb_rs_duckbox_render_result(
-        connection: duckdb_connection,
-        result: *mut duckdb_result,
-        options: *const duckdb_rs_duckbox_options,
-        out: *mut *mut std::ffi::c_char,
-        error_out: *mut *mut std::ffi::c_char,
-    ) -> duckdb_state;
 }
 
 #[cfg(test)]
