@@ -2,8 +2,64 @@
 
 use duckdb::{
     Connection, DuckboxColorMode, DuckboxLargeNumberRendering, DuckboxOptions, DuckboxRenderMode, DuckboxRowLimit,
-    DuckboxSeparator, Error, Result, named_params,
+    DuckboxSeparator, Error, Result,
 };
+
+#[cfg(unix)]
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
+
+#[cfg(unix)]
+const DUCKBOX_STDIN_HELPER_ENV: &str = "DUCKDB_RS_DUCKBOX_STDIN_HELPER";
+
+#[cfg(unix)]
+#[test]
+fn duckbox_reads_ndjson_from_non_seekable_stdin() {
+    let mut child = Command::new(std::env::current_exe().expect("test executable path"))
+        .args(["--exact", "duckbox_stdin_subprocess_helper", "--nocapture"])
+        .env(DUCKBOX_STDIN_HELPER_ENV, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn Duckbox stdin helper");
+
+    child
+        .stdin
+        .take()
+        .expect("piped stdin")
+        .write_all(b"{\"id\":1,\"bird\":\"duck\"}\n{\"id\":2,\"bird\":\"goose\"}\n")
+        .expect("write newline-delimited JSON");
+
+    let output = child.wait_with_output().expect("wait for Duckbox stdin helper");
+    assert!(
+        output.status.success(),
+        "Duckbox stdin helper failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn duckbox_stdin_subprocess_helper() -> Result<()> {
+    if std::env::var_os(DUCKBOX_STDIN_HELPER_ENV).is_none() {
+        return Ok(());
+    }
+
+    let conn = Connection::open_in_memory()?;
+    let rendered = conn.query_duckbox("SELECT * FROM read_json_auto('/dev/stdin', format = 'newline_delimited');")?;
+
+    assert!(rendered.contains("│  id   │  bird   │"), "{rendered}");
+    assert!(rendered.contains("│ int64 │ varchar │"), "{rendered}");
+    assert!(rendered.contains("│     1 │ duck"), "{rendered}");
+    assert!(rendered.contains("│     2 │ goose"), "{rendered}");
+    assert!(!rendered.contains("│  json  │"), "{rendered}");
+    assert!(!rendered.contains("0 rows"), "{rendered}");
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct OracleOptions {
@@ -125,7 +181,7 @@ fn duckbox_oracle_cases() -> Result<()> {
     for case in ORACLE_CASES {
         let options = case.options.duckbox_options();
         assert_eq!(
-            conn.query_duckbox_with_options(case.sql, [], &options)?,
+            conn.query_duckbox_with_options(case.sql, &options)?,
             case.expected,
             "{}",
             case.name
@@ -156,7 +212,7 @@ fn strip_ansi(input: &str) -> String {
 #[test]
 fn duckbox_default_color_mode_is_plain() -> Result<()> {
     let conn = Connection::open_in_memory()?;
-    let rendered = conn.query_duckbox("SELECT NULL AS missing;", [])?;
+    let rendered = conn.query_duckbox("SELECT NULL AS missing;")?;
 
     assert!(!rendered.contains("\x1b["), "{rendered:?}");
     Ok(())
@@ -167,9 +223,8 @@ fn duckbox_color_mode_always_emits_cli_default_ansi() -> Result<()> {
     let conn = Connection::open_in_memory()?;
     let options = DuckboxOptions::default().with_color_mode(DuckboxColorMode::Always);
 
-    let colored =
-        conn.query_duckbox_with_options("SELECT 42 AS answer, NULL AS missing, 'duck' AS word;", [], &options)?;
-    let plain = conn.query_duckbox("SELECT 42 AS answer, NULL AS missing, 'duck' AS word;", [])?;
+    let colored = conn.query_duckbox_with_options("SELECT 42 AS answer, NULL AS missing, 'duck' AS word;", &options)?;
+    let plain = conn.query_duckbox("SELECT 42 AS answer, NULL AS missing, 'duck' AS word;")?;
 
     assert!(colored.contains("\x1b[90m┌"), "{colored:?}");
     assert!(colored.contains("\x1b[90mint32\x1b[00m"), "{colored:?}");
@@ -187,7 +242,7 @@ fn duckbox_custom_null_display() -> Result<()> {
     let options = DuckboxOptions::default().with_null_display("∅")?;
 
     assert_eq!(
-        conn.query_duckbox_with_options("SELECT NULL AS missing;", [], &options)?,
+        conn.query_duckbox_with_options("SELECT NULL AS missing;", &options)?,
         "┌─────────┐\n│ missing │\n│  int32  │\n├─────────┤\n│       ∅ │\n└─────────┘\n",
     );
 
@@ -207,7 +262,7 @@ fn duckbox_null_display_rejects_embedded_nul() {
 fn duckbox_sql_rejects_embedded_nul() -> Result<()> {
     let conn = Connection::open_in_memory()?;
     let err = conn
-        .query_duckbox("SELECT 'bad\0sql';", [])
+        .query_duckbox("SELECT 'bad\0sql';")
         .expect_err("embedded NUL must fail before FFI");
 
     assert!(matches!(err, Error::NulError(_)));
@@ -218,7 +273,7 @@ fn duckbox_sql_rejects_embedded_nul() -> Result<()> {
 fn duckbox_invalid_sql_returns_duckdb_failure_message() -> Result<()> {
     let conn = Connection::open_in_memory()?;
     let err = conn
-        .query_duckbox("SELECT definitely_missing_column;", [])
+        .query_duckbox("SELECT definitely_missing_column;")
         .expect_err("invalid SQL must return DuckDB failure");
 
     match err {
@@ -235,95 +290,9 @@ fn duckbox_invalid_sql_returns_duckdb_failure_message() -> Result<()> {
 fn duckbox_repeated_calls_return_independent_strings() -> Result<()> {
     let conn = Connection::open_in_memory()?;
 
-    let first = conn.query_duckbox("SELECT 'first' AS value;", [])?;
-    let second = conn.query_duckbox("SELECT 'second' AS value;", [])?;
-    let third = conn.query_duckbox("SELECT 'first' AS value;", [])?;
-
-    assert!(first.contains("first"));
-    assert!(second.contains("second"));
-    assert!(!second.contains("first"));
-    assert_eq!(first, third);
-
-    Ok(())
-}
-
-#[test]
-fn duckbox_connection_positional_params() -> Result<()> {
-    let conn = Connection::open_in_memory()?;
-
-    let rendered = conn.query_duckbox("SELECT ? AS n, ? AS word;", (7i32, "duck"))?;
-
-    assert!(rendered.contains("│     7 │ duck"), "{rendered}");
-    Ok(())
-}
-
-#[test]
-fn duckbox_statement_positional_params() -> Result<()> {
-    let conn = Connection::open_in_memory()?;
-    let mut stmt = conn.prepare("SELECT ? AS n, ? AS word;")?;
-
-    let rendered = stmt.query_duckbox((7i32, "duck"))?;
-
-    assert!(rendered.contains("│     7 │ duck"), "{rendered}");
-    Ok(())
-}
-
-#[test]
-fn duckbox_named_params() -> Result<()> {
-    let conn = Connection::open_in_memory()?;
-
-    let rendered = conn.query_duckbox(
-        "SELECT $n AS n, $word AS word;",
-        named_params! { "n": 7i32, "word": "duck" },
-    )?;
-
-    assert!(rendered.contains("│     7 │ duck"), "{rendered}");
-    Ok(())
-}
-
-#[test]
-fn duckbox_named_params_reject_missing_param() -> Result<()> {
-    let conn = Connection::open_in_memory()?;
-    let err = conn
-        .query_duckbox("SELECT $n, $word;", named_params! { "n": 7i32 })
-        .unwrap_err();
-
-    assert_eq!(err, Error::InvalidParameterName("word".to_owned()));
-    Ok(())
-}
-
-#[test]
-fn duckbox_named_params_reject_extra_param() -> Result<()> {
-    let conn = Connection::open_in_memory()?;
-    let err = conn
-        .query_duckbox("SELECT $n;", named_params! { "n": 7i32, "extra": 8i32 })
-        .unwrap_err();
-
-    assert_eq!(err, Error::InvalidParameterName("extra".to_owned()));
-    Ok(())
-}
-
-#[test]
-fn duckbox_options_apply_with_params() -> Result<()> {
-    let conn = Connection::open_in_memory()?;
-    let options = DuckboxOptions::default().with_null_display("∅")?;
-
-    assert_eq!(
-        conn.query_duckbox_with_options("SELECT ? AS missing;", [Option::<i32>::None], &options)?,
-        "┌─────────┐\n│ missing │\n│  int32  │\n├─────────┤\n│       ∅ │\n└─────────┘\n",
-    );
-
-    Ok(())
-}
-
-#[test]
-fn duckbox_repeated_prepared_calls_return_independent_strings() -> Result<()> {
-    let conn = Connection::open_in_memory()?;
-    let mut stmt = conn.prepare("SELECT ? AS value;")?;
-
-    let first = stmt.query_duckbox(["first"])?;
-    let second = stmt.query_duckbox(["second"])?;
-    let third = stmt.query_duckbox(["first"])?;
+    let first = conn.query_duckbox("SELECT 'first' AS value;")?;
+    let second = conn.query_duckbox("SELECT 'second' AS value;")?;
+    let third = conn.query_duckbox("SELECT 'first' AS value;")?;
 
     assert!(first.contains("first"));
     assert!(second.contains("second"));
@@ -337,7 +306,7 @@ fn duckbox_repeated_prepared_calls_return_independent_strings() -> Result<()> {
 fn duckbox_default_width_hides_columns() -> Result<()> {
     let conn = Connection::open_in_memory()?;
     let columns = (0..30).map(|i| format!("{i} AS c{i}")).collect::<Vec<_>>().join(", ");
-    let rendered = conn.query_duckbox(&format!("SELECT {columns};"), [])?;
+    let rendered = conn.query_duckbox(&format!("SELECT {columns};"))?;
 
     assert!(rendered.contains("│ … │"), "{rendered}");
     assert!(rendered.contains("30 columns"), "{rendered}");
@@ -347,7 +316,7 @@ fn duckbox_default_width_hides_columns() -> Result<()> {
 #[test]
 fn duckbox_default_maximum_rows_matches_cli() -> Result<()> {
     let conn = Connection::open_in_memory()?;
-    let rendered = conn.query_duckbox("SELECT * FROM range(44) AS t(i);", [])?;
+    let rendered = conn.query_duckbox("SELECT * FROM range(44) AS t(i);")?;
 
     assert!(rendered.contains("│          0 │"), "{rendered}");
     assert!(rendered.contains("│         43 │"), "{rendered}");
@@ -361,7 +330,7 @@ fn duckbox_maximum_rows() -> Result<()> {
     let options = DuckboxOptions::default().with_maximum_rows(2);
 
     assert_eq!(
-        conn.query_duckbox_with_options("SELECT * FROM range(6) AS t(i);", [], &options)?,
+        conn.query_duckbox_with_options("SELECT * FROM range(6) AS t(i);", &options)?,
         "┌───────────┐\n│     i     │\n│   int64   │\n├───────────┤\n│         0 │\n│         · │\n│         · │\n│         · │\n│         5 │\n└───────────┘\n",
     );
 
@@ -374,8 +343,8 @@ fn duckbox_render_mode_columns() -> Result<()> {
     let rows = DuckboxOptions::default().with_render_mode(DuckboxRenderMode::Rows);
     let columns = DuckboxOptions::default().with_render_mode(DuckboxRenderMode::Columns);
 
-    let row_rendered = conn.query_duckbox_with_options("SELECT 1 AS id, 'duck' AS bird;", [], &rows)?;
-    let column_rendered = conn.query_duckbox_with_options("SELECT 1 AS id, 'duck' AS bird;", [], &columns)?;
+    let row_rendered = conn.query_duckbox_with_options("SELECT 1 AS id, 'duck' AS bird;", &rows)?;
+    let column_rendered = conn.query_duckbox_with_options("SELECT 1 AS id, 'duck' AS bird;", &columns)?;
 
     assert_ne!(row_rendered, column_rendered);
     assert!(column_rendered.contains("id"), "{column_rendered}");
@@ -389,7 +358,7 @@ fn duckbox_maximum_analyze_rows_option_is_accepted() -> Result<()> {
     let conn = Connection::open_in_memory()?;
     let options = DuckboxOptions::default().with_maximum_analyze_rows(DuckboxRowLimit::Rows(1));
 
-    let rendered = conn.query_duckbox_with_options("SELECT 'duck' AS v;", [], &options)?;
+    let rendered = conn.query_duckbox_with_options("SELECT 'duck' AS v;", &options)?;
 
     assert!(rendered.contains("duck"), "{rendered}");
     Ok(())
@@ -400,7 +369,7 @@ fn duckbox_decimal_separator() -> Result<()> {
     let conn = Connection::open_in_memory()?;
     let options = DuckboxOptions::default().with_decimal_separator(DuckboxSeparator::Byte(b','))?;
 
-    let rendered = conn.query_duckbox_with_options("SELECT 1234.5::DECIMAL(8, 2) AS n;", [], &options)?;
+    let rendered = conn.query_duckbox_with_options("SELECT 1234.5::DECIMAL(8, 2) AS n;", &options)?;
 
     assert!(rendered.contains("1234,50"), "{rendered}");
     Ok(())
@@ -411,7 +380,7 @@ fn duckbox_thousand_separator() -> Result<()> {
     let conn = Connection::open_in_memory()?;
     let options = DuckboxOptions::default().with_thousand_separator(DuckboxSeparator::Byte(b','))?;
 
-    let rendered = conn.query_duckbox_with_options("SELECT 1234567 AS n;", [], &options)?;
+    let rendered = conn.query_duckbox_with_options("SELECT 1234567 AS n;", &options)?;
 
     assert!(rendered.contains("1,234,567"), "{rendered}");
     Ok(())
@@ -434,7 +403,7 @@ fn duckbox_maximum_width_truncates() -> Result<()> {
     let options = DuckboxOptions::default().with_maximum_width(80);
 
     assert_eq!(
-        conn.query_duckbox_with_options("SELECT repeat('duck', 40) AS long_text;", [], &options)?,
+        conn.query_duckbox_with_options("SELECT repeat('duck', 40) AS long_text;", &options)?,
         "┌──────────────────────────────────────────────────────────────────────────────┐\n│                                  long_text                                   │\n│                                   varchar                                    │\n├──────────────────────────────────────────────────────────────────────────────┤\n│ duckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduck │\n│ duckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduckduck │\n│ duckduck                                                                     │\n└──────────────────────────────────────────────────────────────────────────────┘\n",
     );
 
@@ -450,15 +419,15 @@ fn duckbox_large_number_rendering_modes() -> Result<()> {
     let all = DuckboxOptions::default().with_large_number_rendering(DuckboxLargeNumberRendering::All);
 
     assert_eq!(
-        conn.query_duckbox_with_options("SELECT 123456789 AS big;", [], &none)?,
+        conn.query_duckbox_with_options("SELECT 123456789 AS big;", &none)?,
         "┌───────────┐\n│    big    │\n│   int32   │\n├───────────┤\n│ 123456789 │\n└───────────┘\n",
     );
     assert_eq!(
-        conn.query_duckbox_with_options("SELECT 123456789 AS big;", [], &footer)?,
+        conn.query_duckbox_with_options("SELECT 123456789 AS big;", &footer)?,
         "┌──────────────────┐\n│       big        │\n│      int32       │\n├──────────────────┤\n│    123456789     │\n│ (123.46 million) │\n└──────────────────┘\n",
     );
     assert_eq!(
-        conn.query_duckbox_with_options("SELECT 123456789 AS big;", [], &all)?,
+        conn.query_duckbox_with_options("SELECT 123456789 AS big;", &all)?,
         "┌────────────────┐\n│      big       │\n│     int32      │\n├────────────────┤\n│ 123.46 million │\n└────────────────┘\n",
     );
 

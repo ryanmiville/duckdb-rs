@@ -1,6 +1,6 @@
 # Duckbox renderer usage
 
-Duckbox is DuckDB's native box/table renderer. In `duckdb-rs`, it returns a rendered `String` from a `Connection` or prepared `Statement`.
+Duckbox is DuckDB's native box/table renderer. In `duckdb-rs`, it executes SQL directly on a `Connection` and returns a rendered `String`.
 
 ## Enable it
 
@@ -25,10 +25,7 @@ use duckdb::{Connection, Result};
 fn main() -> Result<()> {
     let conn = Connection::open_in_memory()?;
 
-    let rendered = conn.query_duckbox(
-        "SELECT 42 AS answer, 'quack' AS sound;",
-        [],
-    )?;
+    let rendered = conn.query_duckbox("SELECT 42 AS answer, 'quack' AS sound;")?;
 
     print!("{rendered}");
     Ok(())
@@ -37,38 +34,7 @@ fn main() -> Result<()> {
 
 Output is a UTF-8 `String` containing DuckDB box-drawing characters.
 
-## Parameters
-
-`query_duckbox` accepts the same parameter forms as normal duckdb-rs queries.
-
-### Positional parameters
-
-```rust
-let rendered = conn.query_duckbox(
-    "SELECT ? AS n, ? AS word;",
-    (7_i32, "duck"),
-)?;
-```
-
-### Named parameters
-
-```rust
-use duckdb::named_params;
-
-let rendered = conn.query_duckbox(
-    "SELECT $n AS n, $word AS word;",
-    named_params! { "n": 7_i32, "word": "duck" },
-)?;
-```
-
-### Prepared statements
-
-```rust
-let mut stmt = conn.prepare("SELECT ? AS value;")?;
-
-let first = stmt.query_duckbox(["first"])?;
-let second = stmt.query_duckbox(["second"])?;
-```
+The Duckbox APIs execute SQL directly and do not accept query parameters or prepared `Statement`s.
 
 ## Options
 
@@ -83,7 +49,6 @@ let options = DuckboxOptions::default()
 
 let rendered = conn.query_duckbox_with_options(
     "SELECT * FROM range(100) AS t(i);",
-    [],
     &options,
 )?;
 ```
@@ -292,7 +257,6 @@ fn main() -> Result<()> {
 
     let rendered = conn.query_duckbox_with_options(
         "SELECT 123456789 AS big, NULL AS missing;",
-        [],
         &options,
     )?;
 

@@ -1,10 +1,6 @@
-use std::{
-    ffi::{CStr, CString},
-    os::raw::c_char,
-    ptr,
-};
+use std::{ffi::CString, os::raw::c_char, ptr};
 
-use crate::{Connection, Error, Params, Result, Statement, ffi};
+use crate::{Connection, Error, Result, ffi};
 
 /// Width budget for Duckbox rendering.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -287,65 +283,28 @@ fn duckbox_invalid_option(message: &'static str) -> Error {
 }
 
 impl Connection {
-    /// Execute `sql` and render the result with DuckDB's native Duckbox renderer.
+    /// Execute `sql` directly and render the result with DuckDB's native Duckbox renderer.
     ///
     /// Requires the `duckbox` feature, which builds against bundled DuckDB sources.
-    pub fn query_duckbox<P: Params>(&self, sql: &str, params: P) -> Result<String> {
-        self.query_duckbox_with_options(sql, params, &DuckboxOptions::default())
+    pub fn query_duckbox(&self, sql: &str) -> Result<String> {
+        self.query_duckbox_with_options(sql, &DuckboxOptions::default())
     }
 
-    /// Execute `sql` and render the result with DuckDB's native Duckbox renderer and options.
+    /// Execute `sql` directly and render the result with DuckDB's native Duckbox renderer and options.
     ///
     /// Requires the `duckbox` feature, which builds against bundled DuckDB sources.
-    pub fn query_duckbox_with_options<P: Params>(
-        &self,
-        sql: &str,
-        params: P,
-        options: &DuckboxOptions,
-    ) -> Result<String> {
-        self.prepare(sql)?.query_duckbox_with_options(params, options)
+    pub fn query_duckbox_with_options(&self, sql: &str, options: &DuckboxOptions) -> Result<String> {
+        let sql = CString::new(sql)?;
+        let options = options.to_ffi()?;
+        let mut out: *mut c_char = ptr::null_mut();
+        let mut error: *mut c_char = ptr::null_mut();
+        let rc = unsafe {
+            let conn = self.db.borrow().con;
+            ffi::duckdb_rs_duckbox_render(conn, sql.as_ptr(), &options, &mut out, &mut error)
+        };
+
+        duckbox_output_from_ffi(rc, out, error)
     }
-}
-
-impl Statement<'_> {
-    /// Execute this prepared statement and render the result with DuckDB's native Duckbox renderer.
-    ///
-    /// Requires the `duckbox` feature, which builds against bundled DuckDB sources.
-    pub fn query_duckbox<P: Params>(&mut self, params: P) -> Result<String> {
-        self.query_duckbox_with_options(params, &DuckboxOptions::default())
-    }
-
-    /// Execute this prepared statement and render the result with DuckDB's native Duckbox renderer and options.
-    ///
-    /// Requires the `duckbox` feature, which builds against bundled DuckDB sources.
-    pub fn query_duckbox_with_options<P: Params>(&mut self, params: P, options: &DuckboxOptions) -> Result<String> {
-        self.stmt.reset_result();
-        params.__bind_in(self)?;
-
-        let mut result: ffi::duckdb_result = unsafe { std::mem::zeroed() };
-        let rc = unsafe { ffi::duckdb_execute_prepared(self.stmt.ptr(), &mut result) };
-        if rc != ffi::DuckDBSuccess {
-            let message = duckdb_result_error_message(&mut result);
-            unsafe { ffi::duckdb_destroy_result(&mut result) };
-            return Err(Error::DuckDBFailure(ffi::Error::new(rc), message));
-        }
-
-        let rendered = render_result(self.conn, &mut result, options);
-        unsafe { ffi::duckdb_destroy_result(&mut result) };
-        rendered
-    }
-}
-
-fn render_result(conn: &Connection, result: *mut ffi::duckdb_result, options: &DuckboxOptions) -> Result<String> {
-    let options = options.to_ffi()?;
-    let mut out: *mut c_char = ptr::null_mut();
-    let mut error: *mut c_char = ptr::null_mut();
-    let rc = unsafe {
-        let conn = conn.db.borrow().con;
-        ffi::duckdb_rs_duckbox_render_result(conn, result, &options, &mut out, &mut error)
-    };
-
-    duckbox_output_from_ffi(rc, out, error)
 }
 
 fn duckbox_output_from_ffi(rc: ffi::duckdb_state, out: *mut c_char, error: *mut c_char) -> Result<String> {
@@ -363,13 +322,4 @@ fn duckbox_output_from_ffi(rc: ffi::duckdb_state, out: *mut c_char, error: *mut 
             Some("Duckbox renderer returned success without output".to_owned()),
         )
     })
-}
-
-fn duckdb_result_error_message(result: *mut ffi::duckdb_result) -> Option<String> {
-    let c_err = unsafe { ffi::duckdb_result_error(result) };
-    if c_err.is_null() {
-        None
-    } else {
-        Some(unsafe { CStr::from_ptr(c_err) }.to_string_lossy().into_owned())
-    }
 }
